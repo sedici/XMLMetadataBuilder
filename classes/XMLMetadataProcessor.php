@@ -40,9 +40,10 @@ class XMLMetadataProcessor
             throw new \Exception('Faltan el envío, la publicación o la revista para enriquecer el XML');
         }
 
-        // Extract metadata from OJS using existing extractor
+        // Extract metadata from OJS using existing extractor. The images of the
+        // document are not listed as supplementary materials.
         $extractor = new MetadataExtractor();
-        $meta = $extractor->extract($submission, $context, $publication, $parentFileId);
+        $meta = $extractor->extract($submission, $context, $publication, $parentFileId, JatsDocument::getGraphicFileNames($dom));
 
         // Map extractor output to JATSBuilder format
         $builderMeta = [

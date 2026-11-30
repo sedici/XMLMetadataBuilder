@@ -26,8 +26,12 @@ class MetadataExtractor
      * Se trabaja siempre sobre la publicación recibida (la dueña del JATS) y no
      * sobre la publicación actual del envío: al crear una versión nueva, el JATS
      * de esa versión se enriquece antes de que sea la publicación actual.
+     *
+     * @param string[] $graphicFileNames Nombres de las imágenes del documento
+     *  (xlink:href de <graphic>/<inline-graphic>): sus archivos dependientes no
+     *  se listan como materiales suplementarios
      */
-    public function extract(PKPSubmission $submission, Context $context, Publication $publication, $parentFileId = null): array
+    public function extract(PKPSubmission $submission, Context $context, Publication $publication, $parentFileId = null, array $graphicFileNames = []): array
     {
         $authors = $this->extractAuthors($publication);
         $affiliations = $this->processAffiliations($authors);
@@ -40,7 +44,7 @@ class MetadataExtractor
             'sections'    => $this->extractSections($publication),
             'pubDates'    => $this->extractPublicationDates($submission, $publication),
             'permissions' => $this->extractPermissions($publication),
-            'supplementaryMaterials' => $this->extractSupplementaryMaterials($submission, $parentFileId),
+            'supplementaryMaterials' => $this->extractSupplementaryMaterials($submission, $parentFileId, $graphicFileNames),
         ];
 
         return $result;
@@ -367,18 +371,32 @@ class MetadataExtractor
     /**
      * Extract supplementary/dependent files from submission
      * These are additional files attached to the article (datasets, code, images, etc.)
+     *
+     * @param string[] $graphicFileNames Images of the document: dependent files
+     *  with one of these names are body images, not supplementary materials
      */
-    protected function extractSupplementaryMaterials(PKPSubmission $submission, $parentFileId = null): array
+    protected function extractSupplementaryMaterials(PKPSubmission $submission, $parentFileId = null, array $graphicFileNames = []): array
     {
-        $materials = [];
-        
         // Get all submission files for this publication
         $submissionFiles = Repo::submissionFile()
             ->getCollector()
             ->filterBySubmissionIds([$submission->getId()])
             ->filterByFileStages([SubmissionFile::SUBMISSION_FILE_DEPENDENT])
             ->getMany();
-        
+
+        return self::buildSupplementaryMaterials($submissionFiles, $parentFileId, $graphicFileNames);
+    }
+
+    /**
+     * Supplementary materials from a list of dependent files.
+     *
+     * Separated from the query so it can be tested without OJS: it only uses
+     * getId(), getData() and getLocalizedData() of each file.
+     */
+    public static function buildSupplementaryMaterials(iterable $submissionFiles, $parentFileId = null, array $graphicFileNames = []): array
+    {
+        $materials = [];
+
         foreach ($submissionFiles as $file) {
             $assocType = $file->getData('assocType');
             $assocId = $file->getData('assocId');
@@ -387,6 +405,12 @@ class MetadataExtractor
             // However, we also allow files associated with the representation (galley).
             // The main goal here is to avoid picking up files from *other* XML versions.
             if ($parentFileId && $assocType == Application::ASSOC_TYPE_SUBMISSION_FILE && $assocId != $parentFileId) {
+                continue;
+            }
+
+            // Images shown in the body (main article or translations) are not
+            // supplementary materials
+            if (self::isGraphicFile($file, $graphicFileNames)) {
                 continue;
             }
 
@@ -417,5 +441,27 @@ class MetadataExtractor
 
         return array_values($materials);
     }
-}
 
+    /**
+     * Whether the name of a file (in any locale) is the file name of a
+     * <graphic>/<inline-graphic> of the document.
+     */
+    protected static function isGraphicFile($file, array $graphicFileNames): bool
+    {
+        if (empty($graphicFileNames)) {
+            return false;
+        }
+
+        $names = (array) $file->getData('name');
+        $names[] = $file->getLocalizedData('name');
+
+        foreach (array_filter($names) as $name) {
+            $name = trim((string) $name);
+            if (in_array($name, $graphicFileNames, true) || in_array(basename($name), $graphicFileNames, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
