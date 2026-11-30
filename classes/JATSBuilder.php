@@ -66,6 +66,73 @@ class JATSBuilder
         return $front;
     }
 
+    /**
+     * Construye el <front-stub> de un <sub-article article-type="translation">
+     * con los metadatos en el idioma de la traducción, como en las muestras
+     * de SciELO PS: categoría, título, autores, afiliaciones, resumen y
+     * palabras clave. Las fechas, el volumen, el número y los permisos no se
+     * repiten: valen los del <front> del artículo principal.
+     *
+     * @param array $stub [
+     *  'lang' => 'en',
+     *  'section' => ?string,
+     *  'title' => string, 'subtitle' => ?string,
+     *  'authors' => [['given', 'surname', 'orcid', 'affiliationIds' => [...]], ...],
+     *  'affiliations' => [['id', 'label', 'name', 'country'], ...],
+     *  'abstract' => ?string,
+     *  'keywords' => string[],
+     * ]
+     */
+    public function buildFrontStub(array $stub): DOMElement
+    {
+        $lang = $stub['lang'];
+        $frontStub = $this->el('front-stub');
+
+        if (!empty($stub['section'])) {
+            $articleCategories = $this->el('article-categories');
+            $subjGroup = $this->elAttr('subj-group', ['subj-group-type' => 'heading']);
+            $subjGroup->appendChild($this->el('subject', $this->htmlToText($stub['section'])));
+            $articleCategories->appendChild($subjGroup);
+            $frontStub->appendChild($articleCategories);
+        }
+
+        $titleGroup = $this->el('title-group');
+        $titleGroup->appendChild($this->el('article-title', $this->cleanTitle($stub['title'])));
+        $subtitle = $this->cleanTitle($stub['subtitle'] ?? null);
+        if ($subtitle !== '') {
+            $titleGroup->appendChild($this->el('subtitle', $subtitle));
+        }
+        $frontStub->appendChild($titleGroup);
+
+        $affLabels = [];
+        foreach ($stub['affiliations'] ?? [] as $affData) {
+            $affLabels[$affData['id']] = $affData['label'] ?? null;
+        }
+        $frontStub->appendChild($this->buildContribGroup($stub['authors'] ?? [], array_filter($affLabels), false));
+
+        foreach ($stub['affiliations'] ?? [] as $affData) {
+            $frontStub->appendChild($this->buildAff($affData, $lang === 'en' || $lang === 'es' ? $lang : 'en'));
+        }
+
+        $abstractText = $this->htmlToText($stub['abstract'] ?? null);
+        if ($abstractText !== '') {
+            $abstract = $this->el('abstract');
+            $abstract->appendChild($this->el('p', $abstractText));
+            $frontStub->appendChild($abstract);
+        }
+
+        $keywords = array_filter($stub['keywords'] ?? [], fn ($kw) => trim((string) $kw) !== '');
+        if ($keywords) {
+            $kwdGroup = $this->elAttr('kwd-group', ['kwd-group-type' => 'author', 'xml:lang' => $lang]);
+            foreach ($keywords as $kw) {
+                $kwdGroup->appendChild($this->el('kwd', $kw));
+            }
+            $frontStub->appendChild($kwdGroup);
+        }
+
+        return $frontStub;
+    }
+
     /***********************************************************************
      * JOURNAL-META
      **********************************************************************/
@@ -185,68 +252,7 @@ class JATSBuilder
         // Affiliations are referenced from contrib elements via xref with rid
         $affiliations = $metadata['affiliations'] ?? [];
         foreach ($affiliations as $affData) {
-            $affEl = $this->elAttr('aff', ['id' => $affData['id']]);
-            
-            // DTD REQUIRED ORDER: label must come BEFORE institution
-            // Add label with affiliation number (extract number from ID like 'aff1' -> '1')
-            $affNumber = preg_replace('/\D/', '', $affData['id']); // Remove non-digits
-            if (!empty($affNumber)) {
-                $affEl->appendChild($this->el('label', $affNumber));
-            }
-            
-            // Add institution with content-type="original" (SPS requirement)
-            $affEl->appendChild(
-                $this->elAttr('institution', ['content-type' => 'original'], $affData['name'])
-            );
-            
-            // Add addr-line element (empty, for JATS structural compliance)
-            // JATS allows addr-line to preserve address formatting
-            $affEl->appendChild($this->el('addr-line'));
-            
-            // Add country if available (JATS standard element)
-            // SciELO requires country attribute with ISO 3166-1 alpha-2 code
-            // NOTE: OJS's $author->getCountry() returns ISO code, not country name
-            if (!empty($affData['country'])) {
-                $countryValue = trim($affData['country']);
-                
-                // Check if the value is already an ISO code (2 uppercase letters)
-                // OJS stores country as ISO code by default
-                if (preg_match('/^[A-Z]{2}$/i', $countryValue)) {
-                    // Value is ISO code - use it for the attribute
-                    $isoCode = strtoupper($countryValue);
-                    
-                    // Get country name for element content (Spanish by default)
-                    $countryName = $this->countryMapper->getCountryName($isoCode, 'es');
-                    
-                    // If name not found in Spanish, try English
-                    if (!$countryName) {
-                        $countryName = $this->countryMapper->getCountryName($isoCode, 'en');
-                    }
-                    
-                    // Use country name if found, otherwise use ISO code as fallback
-                    $countryText = $countryName ?: $isoCode;
-                    
-                    // Create country element with ISO code attribute
-                    $countryEl = $this->elAttr('country', ['country' => $isoCode], $countryText);
-                } else {
-                    // Value is a country name - try to get ISO code
-                    $isoCode = $this->countryMapper->getCountryCode($countryValue, 'es');
-                    if (!$isoCode) {
-                        $isoCode = $this->countryMapper->getCountryCode($countryValue);
-                    }
-                    
-                    if ($isoCode) {
-                        $countryEl = $this->elAttr('country', ['country' => $isoCode], $countryValue);
-                    } else {
-                        // Fallback: create country element without attribute if ISO code not found
-                        $countryEl = $this->el('country', $countryValue);
-                    }
-                }
-                
-                $affEl->appendChild($countryEl);
-            }
-            
-            $articleMeta->appendChild($affEl);
+            $articleMeta->appendChild($this->buildAff($affData));
         }
 
         // 5. author-notes (MUST come after contrib-group and before pub-date per JATS DTD)
@@ -417,8 +423,9 @@ class JATSBuilder
         
         // Translated abstracts (trans-abstract for each additional language)
         foreach ($abstracts as $locale => $abstractText) {
-            // Skip primary locale and empty abstracts
-            if ($locale === $primaryLocale || empty($abstractText)) {
+            // Skip primary locale, empty abstracts and languages that have a
+            // translation <sub-article> (the abstract goes in its <front-stub>)
+            if ($locale === $primaryLocale || empty($abstractText) || $this->isExcludedLang($metadata, $locale)) {
                 continue;
             }
             
@@ -436,8 +443,9 @@ class JATSBuilder
         
         // Generate kwd-group for each language that has keywords
         foreach ($keywordsData as $locale => $keywords) {
-            // Skip if no keywords for this locale
-            if (empty($keywords) || !is_array($keywords)) {
+            // Skip if no keywords for this locale, or if the language has a
+            // translation <sub-article> (they go in its <front-stub>)
+            if (empty($keywords) || !is_array($keywords) || $this->isExcludedLang($metadata, $locale)) {
                 continue;
             }
             
@@ -479,6 +487,76 @@ class JATSBuilder
         return $articleMeta;
     }
 
+    /**
+     * Build an <aff>. $affData: id, name, country and optionally label (by
+     * default, the digits of the id: aff1 -> 1).
+     */
+    private function buildAff(array $affData, string $countryLang = 'es'): DOMElement
+    {
+        $affEl = $this->elAttr('aff', ['id' => $affData['id']]);
+        
+        // DTD REQUIRED ORDER: label must come BEFORE institution
+        // Add label with affiliation number (extract number from ID like 'aff1' -> '1')
+        $affNumber = $affData['label'] ?? preg_replace('/\D/', '', $affData['id']); // Remove non-digits
+        if ((string) $affNumber !== '') {
+            $affEl->appendChild($this->el('label', (string) $affNumber));
+        }
+        
+        // Add institution with content-type="original" (SPS requirement)
+        $affEl->appendChild(
+            $this->elAttr('institution', ['content-type' => 'original'], $affData['name'])
+        );
+        
+        // Add addr-line element (empty, for JATS structural compliance)
+        // JATS allows addr-line to preserve address formatting
+        $affEl->appendChild($this->el('addr-line'));
+        
+        // Add country if available (JATS standard element)
+        // SciELO requires country attribute with ISO 3166-1 alpha-2 code
+        // NOTE: OJS's $author->getCountry() returns ISO code, not country name
+        if (!empty($affData['country'])) {
+            $countryValue = trim($affData['country']);
+            
+            // Check if the value is already an ISO code (2 uppercase letters)
+            // OJS stores country as ISO code by default
+            if (preg_match('/^[A-Z]{2}$/i', $countryValue)) {
+                // Value is ISO code - use it for the attribute
+                $isoCode = strtoupper($countryValue);
+                
+                // Get country name for element content (in $countryLang, Spanish by default)
+                $countryName = $this->countryMapper->getCountryName($isoCode, $countryLang);
+                
+                // If name not found in that language, try English
+                if (!$countryName) {
+                    $countryName = $this->countryMapper->getCountryName($isoCode, 'en');
+                }
+                
+                // Use country name if found, otherwise use ISO code as fallback
+                $countryText = $countryName ?: $isoCode;
+                
+                // Create country element with ISO code attribute
+                $countryEl = $this->elAttr('country', ['country' => $isoCode], $countryText);
+            } else {
+                // Value is a country name - try to get ISO code
+                $isoCode = $this->countryMapper->getCountryCode($countryValue, 'es');
+                if (!$isoCode) {
+                    $isoCode = $this->countryMapper->getCountryCode($countryValue);
+                }
+                
+                if ($isoCode) {
+                    $countryEl = $this->elAttr('country', ['country' => $isoCode], $countryValue);
+                } else {
+                    // Fallback: create country element without attribute if ISO code not found
+                    $countryEl = $this->el('country', $countryValue);
+                }
+            }
+            
+            $affEl->appendChild($countryEl);
+        }
+        
+        return $affEl;
+    }
+
     /***********************************************************************
      * TITLE-GROUP with multilingual support
      **********************************************************************/
@@ -505,8 +583,9 @@ class JATSBuilder
         
         // Translated titles (trans-title-group for each additional language)
         foreach ($titles as $locale => $title) {
-            // Skip primary locale
-            if ($locale === $primaryLocale) {
+            // Skip primary locale and languages that have a translation
+            // <sub-article>: their title goes in its <front-stub>
+            if ($locale === $primaryLocale || $this->isExcludedLang($metadata, $locale)) {
                 continue;
             }
             
@@ -573,15 +652,32 @@ class JATSBuilder
      */
     private function convertLocaleToJatsLang(string $locale): string
     {
-        // Extract language code before underscore
-        $parts = explode('_', $locale);
-        return strtolower($parts[0]);
+        return JatsDocument::localeToLang($locale);
+    }
+
+    /**
+     * Whether a locale is one of the languages left out of the main <front>
+     * ($metadata['excludedLangs'], the languages of the translation
+     * sub-articles whose <front-stub> is generated). Never the primary one.
+     */
+    private function isExcludedLang(array $metadata, string $locale): bool
+    {
+        $primaryLang = $this->convertLocaleToJatsLang($metadata['primaryLocale'] ?? $metadata['languages'] ?? '');
+        $lang = $this->convertLocaleToJatsLang($locale);
+
+        return $lang !== $primaryLang && in_array($lang, $metadata['excludedLangs'] ?? [], true);
     }
 
     /***********************************************************************
      * CONTRIB-GROUP
      **********************************************************************/
-    private function buildContribGroup(array $authors): DOMElement
+    /**
+     * @param array $affLabels Label of each affiliation id (by default, the
+     *  digits of the id: aff1 -> 1)
+     * @param bool $withDetails Include email and biography (main <front>);
+     *  the <front-stub> of a translation only has ids, names and affiliations
+     */
+    private function buildContribGroup(array $authors, array $affLabels = [], bool $withDetails = true): DOMElement
     {
         $group = $this->el('contrib-group');
 
@@ -616,12 +712,17 @@ class JATSBuilder
                 ]);
 
                 // Add <sup> with affiliation number (extract number from affiliation ID like 'aff1' -> '1')
-                $affNumber = preg_replace('/\D/', '', $affiliationId); // Remove non-digits
-                if (!empty($affNumber)) {
+                $affNumber = (string) ($affLabels[$affiliationId] ?? preg_replace('/\D/', '', $affiliationId)); // Remove non-digits
+                if ($affNumber !== '') {
                     $xref->appendChild($this->el('sup', $affNumber));
                 }
 
                 $contrib->appendChild($xref);
+            }
+
+            if (!$withDetails) {
+                $group->appendChild($contrib);
+                continue;
             }
 
             if (!empty($a['email'])) {

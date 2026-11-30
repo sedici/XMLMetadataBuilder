@@ -33,7 +33,8 @@ class MetadataExtractor
      */
     public function extract(PKPSubmission $submission, Context $context, Publication $publication, $parentFileId = null, array $graphicFileNames = []): array
     {
-        $authors = $this->extractAuthors($publication);
+        $locales = $this->extractLocales($context, $publication);
+        $authors = $this->extractAuthors($publication, $locales);
         $affiliations = $this->processAffiliations($authors);
 
         $result = [
@@ -42,12 +43,27 @@ class MetadataExtractor
             'authors'     => $authors,
             'affiliations'=> $affiliations,
             'sections'    => $this->extractSections($publication),
+            'locales'     => $locales,
             'pubDates'    => $this->extractPublicationDates($submission, $publication),
             'permissions' => $this->extractPermissions($publication),
             'supplementaryMaterials' => $this->extractSupplementaryMaterials($submission, $parentFileId, $graphicFileNames),
         ];
 
         return $result;
+    }
+
+    /**
+     * Locales en los que puede haber metadatos, para pasar del xml:lang de un
+     * sub-article a un locale de OJS: el de la publicación, los de metadatos
+     * de la revista y los que tienen título en la publicación.
+     */
+    protected function extractLocales(Context $context, Publication $publication): array
+    {
+        return array_values(array_unique(array_filter(array_merge(
+            [$publication->getData('locale')],
+            (array) $context->getSupportedSubmissionMetadataLocales(),
+            array_keys((array) $publication->getData('title'))
+        ))));
     }
 
     /**
@@ -232,6 +248,7 @@ class MetadataExtractor
                     $affiliationsList[$id] = [
                         'id' => $id,
                         'name' => $name,
+                        'names' => $affiliation['names'] ?? [],
                         'ror' => $affiliation['ror'] ?? null,
                         'country' => null,
                     ];
@@ -256,7 +273,7 @@ class MetadataExtractor
     /**
      * Extrae los autores de la publicación
      */
-    protected function extractAuthors(Publication $publication): array
+    protected function extractAuthors(Publication $publication, array $locales = []): array
     {
         $authors = $publication->getData('authors') ?? [];
         $locale = $publication->getData('locale');
@@ -265,8 +282,17 @@ class MetadataExtractor
         foreach ($authors as $author) {
             $affiliations = [];
             foreach ($author->getAffiliations() as $affiliation) {
+                // Nombre en cada idioma, para el <front-stub> de las traducciones
+                $names = [];
+                foreach ($locales as $otherLocale) {
+                    $name = $affiliation->getAffiliationName($otherLocale);
+                    if (is_string($name) && trim($name) !== '') {
+                        $names[$otherLocale] = $this->utf8ize(trim($name));
+                    }
+                }
                 $affiliations[] = [
                     'name' => $this->utf8ize($affiliation->getLocalizedName($locale)),
+                    'names' => $names,
                     'ror' => $affiliation->getRor(),
                 ];
             }
@@ -274,6 +300,8 @@ class MetadataExtractor
             $result[] = [
                 'given'     => $this->utf8ize($author->getGivenName($locale) ?: $author->getLocalizedGivenName()),
                 'surname'   => $this->utf8ize($author->getFamilyName($locale) ?: $author->getLocalizedFamilyName()),
+                'givenNames'  => array_map(fn ($name) => $this->utf8ize($name), array_filter((array) $author->getGivenName(null))),
+                'familyNames' => array_map(fn ($name) => $this->utf8ize($name), array_filter((array) $author->getFamilyName(null))),
                 'email'     => $author->getEmail(), // Email is usually ASCII
                 'orcid'     => $author->getOrcid(),
                 'affiliations' => $affiliations,
@@ -312,13 +340,14 @@ class MetadataExtractor
     protected function extractSections(Publication $publication): array
     {
         $sectionId = $publication->getData('sectionId');
-        if (!$sectionId) return ['title' => null, 'abbrev' => null];
+        if (!$sectionId) return ['title' => null, 'abbrev' => null, 'titles' => []];
 
         $section = Repo::section()->get($sectionId);
 
         return [
             'title'     => $section ? $section->getLocalizedTitle() : null,
             'abbrev'    => $section ? $section->getLocalizedAbbrev() : null,
+            'titles'    => $section ? array_filter((array) $section->getData('title')) : [], // Por idioma, para los <front-stub>
         ];
     }
 
