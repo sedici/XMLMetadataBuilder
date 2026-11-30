@@ -12,7 +12,10 @@
  *
  * Momentos en los que se enriquece:
  *  1. SubmissionFile::add      Llega un XML al JATS de la publicación (subida en el
- *                              panel JATS o copia de core al crear una versión).
+ *                              panel JATS, conversión de docxConverter o copia de
+ *                              core al crear una versión).
+ *     SubmissionFile::edit     Se reemplaza el contenido del JATS (docxConverter,
+ *                              Texture): se enriquece al final de la petición.
  *  2. Publication::publish     Se programa o publica la publicación: pasada final con
  *                              los metadatos definitivos (fecha, número, licencia, DOI).
  *                              Si la revista lo tiene activado (por defecto sí), se
@@ -49,6 +52,7 @@ class XMLMetadataBuilderPlugin extends GenericPlugin
 
         if ($success && $this->getEnabled($mainContextId)) {
             Hook::add('SubmissionFile::add', $this->onSubmissionFileAdd(...));
+            Hook::add('SubmissionFile::edit', $this->onSubmissionFileEdit(...));
             Hook::add('Publication::publish', $this->onPublish(...));
             Hook::add('Publication::version', $this->onVersion(...));
             Hook::add('Publication::edit', $this->onPublicationEdit(...));
@@ -87,6 +91,34 @@ class XMLMetadataBuilderPlugin extends GenericPlugin
 
         if (JatsEnrichmentService::isPublicationJatsFile($submissionFile)) {
             $this->getService()->enrichJatsFile($submissionFile, 'upload');
+        }
+
+        return Hook::CONTINUE;
+    }
+
+    /**
+     * Volver a enriquecer cuando se reemplaza el contenido del JATS de una
+     * publicación (docxConverter o Texture guardan una nueva revisión con
+     * Repo::submissionFile()->edit($jatsFile, ['fileId' => ...])).
+     *
+     * El hook corre antes de guardar el cambio en la base, así que el
+     * enriquecimiento se programa para el final de la petición. Las
+     * revisiones que escribe el propio plugin no se vuelven a enriquecer.
+     *
+     * @hook SubmissionFile::edit [[$newSubmissionFile, $submissionFile, $params]]
+     */
+    public function onSubmissionFileEdit(string $hookName, array $args): bool
+    {
+        [$newSubmissionFile, $submissionFile, $params] = $args;
+
+        $newFileUploaded = !empty($params['fileId'])
+            && (int) $params['fileId'] !== (int) $submissionFile->getData('fileId');
+
+        if ($newFileUploaded
+            && JatsEnrichmentService::isPublicationJatsFile($newSubmissionFile)
+            && !JatsEnrichmentService::isInProgress((int) $submissionFile->getId())
+        ) {
+            JatsEnrichmentService::scheduleEnrichment((int) $newSubmissionFile->getData('assocId'), 'replace');
         }
 
         return Hook::CONTINUE;

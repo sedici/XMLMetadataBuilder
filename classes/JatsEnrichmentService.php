@@ -66,6 +66,15 @@ class JatsEnrichmentService
     }
 
     /**
+     * Whether a file is being enriched right now (its new revision is being
+     * written by this plugin), to ignore the SubmissionFile::edit it fires.
+     */
+    public static function isInProgress(int $submissionFileId): bool
+    {
+        return isset(self::$inProgress[$submissionFileId]);
+    }
+
+    /**
      * Enrich the publications scheduled during the request.
      */
     public function runScheduled(): void
@@ -131,7 +140,7 @@ class JatsEnrichmentService
      * Never throws: an enrichment error must not break the upload or the
      * publication. Errors are logged and the file is left untouched.
      *
-     * @param string $reason upload|publish|version, used for logging
+     * @param string $reason upload|replace|edit|publish|version, used for logging
      *
      * @return bool Whether the file was rewritten
      */

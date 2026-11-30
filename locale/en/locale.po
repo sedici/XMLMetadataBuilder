@@ -15,10 +15,13 @@ msgid "plugins.generic.XMLMetadataBuilder.displayName"
 msgstr "XML Metadata Builder"
 
 msgid "plugins.generic.XMLMetadataBuilder.description"
-msgstr "Automatically enriches each publication's JATS with OJS metadata (SciELO/SPS profile) on upload, on publication and when a new version is created."
+msgstr "Automatically enriches each publication's JATS with OJS metadata (SciELO/SPS profile) when it is uploaded or replaced, on publication and when a new version is created, including the front-stub of the translations (sub-article)."
 
 msgid "plugins.generic.XMLMetadataBuilder.log.enriched.upload"
 msgstr "The publication JATS was enriched with OJS metadata on upload."
+
+msgid "plugins.generic.XMLMetadataBuilder.log.enriched.replace"
+msgstr "The publication JATS was enriched with OJS metadata after its content was replaced."
 
 msgid "plugins.generic.XMLMetadataBuilder.log.enriched.publish"
 msgstr "The publication JATS was enriched with the final metadata on publication."
