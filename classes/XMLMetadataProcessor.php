@@ -69,11 +69,23 @@ class XMLMetadataProcessor
             throw new \Exception('El XML no tiene <article> como elemento raíz');
         }
 
+        $titles = (array) ($meta['article']['title'] ?? []);
+        $locales = $meta['locales'] ?? array_keys($titles);
+
+        // The main article is in the language written in the JATS (<article xml:lang>): if the submission
+        // language changed after converting, the main <front> keeps the language of the main body.
+        $jatsLang = JatsDocument::localeToLang($dom->documentElement->getAttributeNS('http://www.w3.org/XML/1998/namespace', 'lang'));
+        if ($jatsLang !== '' && $jatsLang !== JatsDocument::localeToLang($meta['article']['primaryLocale'] ?? '')) {
+            $jatsLocale = JatsDocument::langToLocale($jatsLang, $locales, $titles);
+            if ($jatsLocale !== null) {
+                $meta['article']['primaryLocale'] = $jatsLocale;
+                $meta['article']['languages'] = $jatsLocale;
+            }
+        }
+
         $builderMeta = self::buildFrontMetadata($meta);
 
         // Translations whose <front-stub> is generated from OJS
-        $titles = (array) ($meta['article']['title'] ?? []);
-        $locales = $meta['locales'] ?? array_keys($titles);
         $stubTargets = [];
         foreach (JatsDocument::getTranslationSubArticles($dom) as [$lang, $subArticle]) {
             $locale = JatsDocument::langToLocale($lang, $locales, $titles);
