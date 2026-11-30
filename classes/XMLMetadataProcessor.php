@@ -3,6 +3,7 @@ namespace APP\plugins\generic\XMLMetadataBuilder\classes;
 
 use DOMDocument;
 use APP\plugins\generic\XMLMetadataBuilder\classes\JATSBuilder;
+use APP\plugins\generic\XMLMetadataBuilder\classes\JatsDocument;
 use APP\plugins\generic\XMLMetadataBuilder\classes\MetadataExtractor;
 
 class XMLMetadataProcessor
@@ -29,6 +30,10 @@ class XMLMetadataProcessor
                 $errorMsg = isset($errors[0]) ? trim($errors[0]->message) : 'XML malformado';
                 throw new \Exception('No se pudo parsear el archivo XML original: ' . $errorMsg);
             }
+        }
+
+        if (!$dom->documentElement || $dom->documentElement->localName !== 'article') {
+            throw new \Exception('El XML no tiene <article> como elemento raíz');
         }
 
         if (!$submission || !$publication || !$context) {
@@ -98,13 +103,9 @@ class XMLMetadataProcessor
             'supplementaryMaterials' => $meta['supplementaryMaterials'] ?? [],
         ];
         
-        // Calculate counts dynamically from the document instead of preserving old ones
-        $counts = [
-            'fig-count' => $dom->getElementsByTagName('fig')->length,
-            'table-count' => $dom->getElementsByTagName('table-wrap')->length,
-            'equation-count' => $dom->getElementsByTagName('disp-formula')->length,
-            'ref-count' => $dom->getElementsByTagName('ref')->length,
-        ];
+        // Calculate counts dynamically from the main article (without the
+        // sub-articles) instead of preserving old ones
+        $counts = JatsDocument::countMainArticle($dom);
 
         // An article is electronic if it has an elocation-id.
         // Electronic-only articles do not have a page-count.
@@ -124,32 +125,8 @@ class XMLMetadataProcessor
         $builder = new JATSBuilder();
         $frontNode = $builder->buildFront($builderMeta); // returns DOMElement
         
-        // Replace or insert <front>
-        $oldFronts = $dom->getElementsByTagName('front');
-        if ($oldFronts->length) {
-            $old = $oldFronts->item(0);
-            $old->parentNode->replaceChild($dom->importNode($frontNode, true), $old);
-        } else {
-            // Insert logic: Front -> Body -> Back
-            $root = $dom->documentElement;
-            $body = $dom->getElementsByTagName('body')->item(0);
-            $back = $dom->getElementsByTagName('back')->item(0);
-            
-            if ($body) {
-                // If body exists, insert before body
-                $root->insertBefore($dom->importNode($frontNode, true), $body);
-            } elseif ($back) {
-                // If no body but back exists, insert before back
-                $root->insertBefore($dom->importNode($frontNode, true), $back);
-            } else {
-                // If neither exists, insert as first child
-                if ($root->hasChildNodes()) {
-                    $root->insertBefore($dom->importNode($frontNode, true), $root->firstChild);
-                } else {
-                    $root->appendChild($dom->importNode($frontNode, true));
-                }
-            }
-        }
+        // Replace or insert /article/front (never the front of a sub-article)
+        JatsDocument::replaceFront($dom, $frontNode);
 
         $result = $dom->saveXML();
         return $result;
