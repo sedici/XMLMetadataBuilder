@@ -12,16 +12,17 @@
  *
  * Momentos en los que se enriquece:
  *  1. SubmissionFile::add      Llega un XML al JATS de la publicación (subida en el
- *                              panel JATS, conversión de docxConverter o copia de
- *                              core al crear una versión).
+ *                              panel JATS o conversión de docxConverter). La copia
+ *                              que hace core al crear una versión se enriquece en 3.
  *     SubmissionFile::edit     Se reemplaza el contenido del JATS (docxConverter,
  *                              Texture): se enriquece al final de la petición.
  *  2. Publication::publish     Se programa o publica la publicación: pasada final con
  *                              los metadatos definitivos (fecha, número, licencia, DOI).
  *                              Si la revista lo tiene activado (por defecto sí), se
  *                              genera o actualiza la galerada XML desde ese JATS.
- *  3. Publication::version     Core copia el XML a la versión nueva pero no sus
- *                              dependientes (imágenes): el plugin los copia.
+ *  3. Publication::add,        Core copia el XML a la versión nueva pero no sus
+ *     Publication::version     dependientes (imágenes): el plugin los copia y
+ *                              enriquece la copia cuando la versión ya está armada.
  *  4. Publication::edit,       Cambian los metadatos o los autores: se enriquece al
  *     Author::add/edit/delete  final de la petición, cuando los datos ya se guardaron.
  */
@@ -54,6 +55,7 @@ class XMLMetadataBuilderPlugin extends GenericPlugin
             Hook::add('SubmissionFile::add', $this->onSubmissionFileAdd(...));
             Hook::add('SubmissionFile::edit', $this->onSubmissionFileEdit(...));
             Hook::add('Publication::publish', $this->onPublish(...));
+            Hook::add('Publication::add', $this->onPublicationAdd(...));
             Hook::add('Publication::version', $this->onVersion(...));
             Hook::add('Publication::edit', $this->onPublicationEdit(...));
             Hook::add('Author::add', $this->onAuthorChange(...));
@@ -89,7 +91,9 @@ class XMLMetadataBuilderPlugin extends GenericPlugin
     {
         $submissionFile = $args[0];
 
-        if (JatsEnrichmentService::isPublicationJatsFile($submissionFile)) {
+        if (JatsEnrichmentService::isPublicationJatsFile($submissionFile)
+            && !JatsEnrichmentService::isVersioning((int) $submissionFile->getData('assocId'))
+        ) {
             $this->getService()->enrichJatsFile($submissionFile, 'upload');
         }
 
@@ -209,10 +213,31 @@ class XMLMetadataBuilderPlugin extends GenericPlugin
     }
 
     /**
-     * Copiar las imágenes del JATS de la versión anterior a la nueva.
+     * Anotar las publicaciones que se crean como versión nueva.
      *
-     * Cuando corre este hook, core ya copió el XML (lo que disparó onSubmissionFileAdd
-     * y lo enriqueció), pero no sus archivos dependientes.
+     * Publication::version (Repository::version) agrega la publicación, sus
+     * autores y después copia el JATS: esa copia no es una subida, se enriquece
+     * en onVersion.
+     *
+     * @hook Publication::add [[&$publication]]
+     */
+    public function onPublicationAdd(string $hookName, array $args): bool
+    {
+        $publication = $args[0];
+
+        if ((int) $publication->getData('version') > 1) {
+            JatsEnrichmentService::markVersioning((int) $publication->getId());
+        }
+
+        return Hook::CONTINUE;
+    }
+
+    /**
+     * Copiar las imágenes del JATS de la versión anterior a la nueva y
+     * enriquecer la copia.
+     *
+     * Cuando corre este hook, core ya copió el XML, pero no sus archivos
+     * dependientes.
      *
      * @hook Publication::version [[&$newPublication, $publication]]
      */
@@ -220,7 +245,7 @@ class XMLMetadataBuilderPlugin extends GenericPlugin
     {
         [$newPublication, $oldPublication] = $args;
 
-        $this->getService()->copyJatsDependentFiles($oldPublication, $newPublication);
+        $this->getService()->copyJatsToVersion($oldPublication, $newPublication);
 
         return Hook::CONTINUE;
     }
