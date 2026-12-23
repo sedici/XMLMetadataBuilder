@@ -8,7 +8,7 @@ It works automatically: there is no button to press.
 
 | OJS | Branch |
 |---|---|
-| 3.5 | `migrate-to-3-5` |
+| 3.5 | `dev-3_5` |
 | 3.4 | `stable-3_4` |
 | 3.3 | `stable-3_3` |
 
@@ -19,7 +19,7 @@ The rest of this document describes the OJS 3.5 version.
 Requires OJS 3.5 and PHP 8.2 or later. From the OJS root directory:
 
 ```bash
-git clone -b migrate-to-3-5 https://github.com/sedici/XMLMetadataBuilder.git plugins/generic/XMLMetadataBuilder
+git clone -b dev-3_5 https://github.com/sedici/XMLMetadataBuilder.git plugins/generic/XMLMetadataBuilder
 php lib/pkp/tools/installPluginVersion.php plugins/generic/XMLMetadataBuilder/version.xml
 ```
 
