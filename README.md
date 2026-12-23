@@ -1,96 +1,77 @@
-# XML Metadata Builder para OJS 3.5
+# XML Metadata Builder
 
-Plugin genérico que enriquece **automáticamente** el JATS de cada publicación con los metadatos de OJS, siguiendo el perfil SciELO/SPS. No tiene interfaz de usuario.
+OJS plugin that keeps the metadata of the JATS XML of each publication up to date. It writes the title, authors, affiliations, abstracts, dates, issue and license stored in OJS, following the [SciELO Publishing Schema](https://scielo.readthedocs.io/projects/scielo-publishing-schema/).
 
-## Qué XML enriquece
+It works automatically: there is no button to press.
 
-Solo el **JATS de la publicación** de OJS 3.5: el archivo que se sube en *Publicación → JATS* (`SubmissionFile` con `fileStage = SUBMISSION_FILE_JATS`, asociado a la publicación).
+## Compatibility
 
-Si la publicación no tiene archivo subido, OJS muestra un JATS generado al vuelo por `jatsTemplate`; ese no se toca.
+| OJS | Branch |
+|---|---|
+| 3.5 | `dev-3_5` |
+| 3.4 | `stable-3_4` |
+| 3.3 | `stable-3_3` |
 
-Ese archivo es la única fuente del XML: docxConverter guarda ahí el resultado de la conversión, Texture lo edita y JATSParser y el adaptador a SciELO lo leen. El plugin no depende de ellos ni ellos de él: se entera de los cambios por los hooks de OJS.
+The rest of this document describes the OJS 3.5 version.
 
-## Cuándo se enriquece
+## Installation
 
-| Momento | Hook | Qué hace |
-|---|---|---|
-| Se sube o se crea el JATS de la publicación (panel JATS, docxConverter) | `SubmissionFile::add` | Reemplaza el `<front>`, completa los `<front-stub>` de las traducciones y guarda el resultado como nueva revisión del mismo archivo |
-| Se reemplaza el contenido del JATS (docxConverter, Texture) | `SubmissionFile::edit` | Vuelve a enriquecer al final de la petición |
-| Se editan metadatos o autores (antes de publicar) | `Publication::edit`, `Author::add/edit/delete` | Vuelve a enriquecer al final de la petición, cuando los cambios ya están guardados |
-| Se programa o publica | `Publication::publish` | Vuelve a enriquecer con los metadatos definitivos y genera o actualiza la galerada XML |
-| Se crea una versión nueva | `Publication::add` + `Publication::version` | Core copia el XML a la versión nueva; esa copia no se toma como una subida. Cuando la versión ya está armada, el plugin copia las imágenes (core no las copia), enriquece la copia y lo registra como copia a la versión nueva |
+Requires OJS 3.5 and PHP 8.2 or later. From the OJS root directory:
 
-Los hooks de edición (también `SubmissionFile::edit`) corren antes de que OJS guarde los cambios (y las afiliaciones se guardan dentro del update del autor), por eso el enriquecimiento se hace al final de la petición. Varios cambios en una misma petición producen un solo enriquecimiento. Reordenar autores no dispara ningún hook de OJS: el orden se actualiza en la próxima edición o al publicar.
-
-El panel JATS carga el contenido al abrir la sección: después de editar metadatos hay que volver a entrar a la sección para ver el cambio.
-
-- Si el contenido no cambia, no se crea una revisión nueva.
-- Las revisiones que escribe el propio plugin no vuelven a disparar el enriquecimiento.
-- Si el enriquecimiento falla (por ejemplo, XML mal formado), se registra en el log de PHP y el archivo queda como estaba. Nunca bloquea la subida ni la publicación.
-- Cada enriquecimiento deja una entrada en el historial de actividad del envío.
-
-## Qué se escribe
-
-El plugin solo reescribe metadatos: el `<front>` del artículo principal (`/article/front`) y el `<front-stub>` de cada traducción. El `<body>`, el `<back>` y el cuerpo de los `sub-article` no se tocan. El artículo principal se selecciona siempre con XPath absoluto, nunca con `//front` o `getElementsByTagName()`, que también encontrarían elementos de las traducciones.
-
-- Si no hay `<front>`, se inserta antes de `/article/body`, si no de `/article/back`, si no del primer `sub-article`, si no al final.
-- `counts` (figuras, tablas, ecuaciones, referencias) cuenta solo el artículo principal.
-- Las imágenes del documento (`<graphic>` e `<inline-graphic>`, también las de las traducciones) son archivos dependientes del JATS, pero no se listan como `<supplementary-material>`: solo los dependientes cuyo nombre no aparece en ningún `xlink:href`.
-
-## Traducciones (`sub-article`)
-
-Las traducciones van dentro del mismo JATS como `<sub-article article-type="translation" xml:lang="xx">`, después del `<back>` del principal. Para cada una, el plugin genera un `<front-stub>` con los metadatos de OJS en ese idioma, como en las muestras de SciELO PS:
-
-```xml
-<sub-article article-type="translation" id="s1" xml:lang="en">
-  <front-stub>
-    <article-categories>…sección en inglés…</article-categories>
-    <title-group><article-title>…</article-title><subtitle>…</subtitle></title-group>
-    <contrib-group>…mismos autores, xref a aff3, aff4…</contrib-group>
-    <aff id="aff3"><label>1</label>…afiliación en inglés si existe…</aff>
-    <abstract>…</abstract>
-    <kwd-group kwd-group-type="author" xml:lang="en">…</kwd-group>
-  </front-stub>
-  <body>…</body>
-</sub-article>
+```bash
+git clone -b dev-3_5 https://github.com/sedici/XMLMetadataBuilder.git plugins/generic/XMLMetadataBuilder
+php lib/pkp/tools/installPluginVersion.php plugins/generic/XMLMetadataBuilder/version.xml
 ```
 
-- El `xml:lang` (2 letras) se pasa al primer locale de la publicación o de la revista con ese prefijo (`pt` → `pt_BR`), prefiriendo el que tiene título.
-- Si la publicación no tiene título en ese idioma, el `<front-stub>` existente se deja como está.
-- No se repiten fechas, volumen, número, páginas ni permisos: valen los del `<front>` principal.
-- Los autores son los mismos del principal, con el nombre en ese idioma si lo tienen. Las afiliaciones llevan el nombre en ese idioma si existe.
-- Los ids de las `aff` son únicos en todo el archivo (`aff` + el siguiente entero libre); los labels se numeran desde 1 dentro de cada `<front-stub>`. Enriquecer dos veces da el mismo XML.
-- En el `<front>` principal ya no van `trans-title-group`, `trans-abstract` ni `kwd-group` de los idiomas que tienen su `<front-stub>`; los demás idiomas siguen como antes.
+Then enable **XML Metadata Builder** in *Settings > Website > Plugins*.
 
-## Galerada XML
+## What it does
 
-Como en OJS 3.3 y 3.4, el plugin puede publicar el XML como galerada (etiqueta "XML", visible con Lens). Se activa por revista en *Ajustes → Sitio web → Módulos → XML Metadata Builder → Ajustes* y viene **activado por defecto**.
+The metadata is written when:
 
-- Se genera al programar o publicar, a partir del JATS enriquecido de la publicación, con sus imágenes como archivos dependientes.
-- En la galerada, los `xlink:href` con espacios se pasan a `%20` para que Lens encuentre las imágenes; el JATS de la publicación conserva los nombres originales.
-- La galerada del plugin se reconoce porque su archivo tiene como origen (`sourceSubmissionFileId`) el JATS de la publicación. Las galeradas que se suben a mano no se tocan.
-- Al crear una versión, OJS clona las galeradas apuntando al archivo de la versión anterior. Al publicar la versión nueva, el plugin le asigna un archivo propio y la versión anterior no cambia.
-- Si se desactiva el ajuste, las galeradas ya generadas se mantienen.
+- the JATS XML of the publication is uploaded, converted from a DOCX or edited;
+- the metadata or the authors change;
+- the publication is scheduled or published;
+- a new version is created.
 
-## Componentes
+Only the `<front>` of the article and the `<front-stub>` of each translation are replaced. The text and the references are not modified. Each change is saved as a new revision of the file and recorded in the activity log of the submission.
 
-```
-XMLMetadataBuilderPlugin.php        Registro de hooks
-classes/JatsEnrichmentService.php   Localiza el JATS de la publicación, lo reescribe y copia dependientes
-classes/XMLMetadataProcessor.php    Reemplaza el <front> y genera los <front-stub> (enrichDom no depende de OJS)
-classes/JatsDocument.php            Operaciones de DOM sobre el JATS (XPath absoluto, ids, imágenes), sin OJS
-classes/MetadataExtractor.php       Lee los metadatos de OJS de la publicación, por idioma
-classes/XmlGalleyService.php        Genera y mantiene la galerada XML a partir del JATS
-classes/JATSBuilder.php             Construye el <front> y los <front-stub> (perfil SciELO/SPS)
-XMLMetadataBuilderSettingsForm.php  Ajustes por revista (galerada XML)
-classes/CountryMapper/              Códigos ISO 3166 de país
-```
+If a publication has no JATS XML of its own, nothing is written: the one OJS generates from the metadata is not touched.
 
-## Pendiente
+After editing metadata, open the *JATS XML* tab again to see the change.
 
-- Acción "Restaurar revisión anterior del JATS" (OJS guarda el historial en `submission_file_revisions`, pero no ofrece cómo volver a una revisión).
-- ROR de las afiliaciones: se extrae pero todavía no se escribe en el XML.
+## XML galley
 
-## Instalación
+When a publication is scheduled or published, the plugin also creates or updates an XML galley from its JATS XML, with its images. XML galleys uploaded by hand are not modified.
 
-Copiar en `plugins/generic/XMLMetadataBuilder` y habilitarlo en *Ajustes → Sitio web → Módulos*.
+This is enabled by default. Each journal can disable it in the plugin's *Settings*; existing galleys are kept.
+
+## Known limitations
+
+- Reordering authors does not update the file until the next change or until publication, because OJS does not notify plugins about it.
+- The ROR identifiers of affiliations are not written yet.
+- There is no button to restore a previous revision of the JATS XML.
+
+## Documentation
+
+[docs/enrichment.md](docs/enrichment.md) describes the hooks, how translations are written and the structure of the code.
+
+## Part of SUMARC
+
+[SUMARC](https://portalderevistas.unlp.edu.ar/sumarc) is the set of OJS plugins that [PREBI-SEDICI](https://prebi-sedici.unlp.edu.ar/) (Universidad Nacional de La Plata) uses to publish articles from a single JATS XML file. In OJS 3.5 that file is the JATS XML of the publication, and every plugin reads or writes it.
+
+| Plugin | Role |
+|---|---|
+| [docxConverter](https://github.com/sedici/docxConverter) | Converts the DOCX of a submission to JATS XML |
+| [texture](https://github.com/sedici/texture) | Edits the JATS XML in the browser |
+| **XMLMetadataBuilder** (this repository) | Writes the OJS metadata into the JATS XML |
+| [JATSParserPlugin](https://github.com/sedici/JATSParserPlugin) | Produces the HTML, PDF and EPUB versions |
+| scieloAdapter | Exports packages for SciELO (repository not public) |
+
+## Support
+
+Report problems in the [issue tracker](https://github.com/sedici/XMLMetadataBuilder/issues). If the file is not updated, include the PHP error log: a failure never blocks the upload or the publication, so it is only recorded there.
+
+## License
+
+Developed by PREBI-SEDICI, Universidad Nacional de La Plata. Distributed under the GNU GPL v3. See [LICENSE](LICENSE).
