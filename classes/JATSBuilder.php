@@ -111,7 +111,7 @@ class JATSBuilder
         $frontStub->appendChild($this->buildContribGroup($stub['authors'] ?? [], array_filter($affLabels), false));
 
         foreach ($stub['affiliations'] ?? [] as $affData) {
-            $frontStub->appendChild($this->buildAff($affData, $lang === 'en' || $lang === 'es' ? $lang : 'en'));
+            $frontStub->appendChild($this->buildAff($affData, $lang));
         }
 
         $abstractText = $this->htmlToText($stub['abstract'] ?? null);
@@ -251,8 +251,9 @@ class JATSBuilder
         // 4.5. aff (affiliations - placed OUTSIDE contrib-group per JATS best practices)
         // Affiliations are referenced from contrib elements via xref with rid
         $affiliations = $metadata['affiliations'] ?? [];
+        $articleLang = $this->convertLocaleToJatsLang($metadata['primaryLocale'] ?? $metadata['languages'] ?? 'es') ?: 'es';
         foreach ($affiliations as $affData) {
-            $articleMeta->appendChild($this->buildAff($affData));
+            $articleMeta->appendChild($this->buildAff($affData, $articleLang));
         }
 
         // 5. author-notes (MUST come after contrib-group and before pub-date per JATS DTD)
@@ -488,6 +489,25 @@ class JATSBuilder
     }
 
     /**
+     * Country name in a language (ISO 639-1), properly capitalized: "Argentina",
+     * "Estados Unidos", "Brasil". Uses ICU (intl, required by OJS); the bundled
+     * maps (lowercase names, es and en only) are the fallback.
+     */
+    private function getCountryName(string $isoCode, string $lang): ?string
+    {
+        if (class_exists(\Locale::class)) {
+            $name = \Locale::getDisplayRegion('und_' . $isoCode, $lang ?: 'es');
+            // An unknown code is returned as is
+            if ($name !== '' && $name !== $isoCode) {
+                return $name;
+            }
+        }
+
+        $name = $this->countryMapper->getCountryName($isoCode, $lang === 'en' ? 'en' : 'es');
+        return $name ? mb_convert_case($name, MB_CASE_TITLE, 'UTF-8') : null;
+    }
+
+    /**
      * Build an <aff>. $affData: id, name, country and optionally label (by
      * default, the digits of the id: aff1 -> 1).
      */
@@ -523,13 +543,8 @@ class JATSBuilder
                 // Value is ISO code - use it for the attribute
                 $isoCode = strtoupper($countryValue);
                 
-                // Get country name for element content (in $countryLang, Spanish by default)
-                $countryName = $this->countryMapper->getCountryName($isoCode, $countryLang);
-                
-                // If name not found in that language, try English
-                if (!$countryName) {
-                    $countryName = $this->countryMapper->getCountryName($isoCode, 'en');
-                }
+                // Country name for the element content, in the language of the front or front-stub
+                $countryName = $this->getCountryName($isoCode, $countryLang);
                 
                 // Use country name if found, otherwise use ISO code as fallback
                 $countryText = $countryName ?: $isoCode;

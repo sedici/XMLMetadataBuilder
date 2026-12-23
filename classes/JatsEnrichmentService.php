@@ -38,6 +38,29 @@ class JatsEnrichmentService
     /** Publications to enrich at the end of the request: [publicationId => reason] */
     protected static array $scheduled = [];
 
+    /** Publications created as a new version in this request: [publicationId => true] */
+    protected static array $versioning = [];
+
+    /**
+     * Remember that a publication is being created as a new version, so the
+     * JATS that core copies to it is not taken for an upload: it is enriched
+     * once the version is complete (Publication::version).
+     */
+    public static function markVersioning(int $publicationId): void
+    {
+        if ($publicationId) {
+            self::$versioning[$publicationId] = true;
+        }
+    }
+
+    /**
+     * Whether a publication is being created as a new version in this request.
+     */
+    public static function isVersioning(int $publicationId): bool
+    {
+        return isset(self::$versioning[$publicationId]);
+    }
+
     /**
      * Enrich a publication JATS at the end of the request.
      *
@@ -181,14 +204,19 @@ class JatsEnrichmentService
     }
 
     /**
-     * Copy the dependent files (images) of the old publication JATS to the new
-     * one, and enrich the new one again so its <front> lists them.
+     * Complete the copy of the JATS to a new version: copy the dependent files
+     * (images) of the old publication JATS to the new one and enrich it, leaving
+     * the "copied to the new version" entry in the activity log.
      *
      * Core copies the JATS file when a new version is created
-     * (versionSubmissionFile) but not its dependent files.
+     * (versionSubmissionFile) but not its dependent files. The copy is not
+     * enriched when it is added (see markVersioning), but here, once the
+     * version has its authors and metadata.
      */
-    public function copyJatsDependentFiles(Publication $oldPublication, Publication $newPublication): void
+    public function copyJatsToVersion(Publication $oldPublication, Publication $newPublication): void
     {
+        unset(self::$versioning[$newPublication->getId()]);
+
         try {
             $oldJatsFile = $this->getPublicationJatsFile($oldPublication);
             $newJatsFile = $this->getPublicationJatsFile($newPublication);
@@ -197,22 +225,18 @@ class JatsEnrichmentService
             }
 
             // Do not duplicate them if they were already copied
-            if ($this->getDependentFiles($newJatsFile)->isNotEmpty()) {
-                return;
+            if ($this->getDependentFiles($newJatsFile)->isEmpty()) {
+                foreach ($this->getDependentFiles($oldJatsFile) as $dependentFile) {
+                    $this->copyDependentFile($dependentFile, $newJatsFile);
+                }
             }
 
-            $dependentFiles = $this->getDependentFiles($oldJatsFile);
-            if ($dependentFiles->isEmpty()) {
-                return;
+            if (!$this->enrichJatsFile($newJatsFile, 'version', $newPublication)) {
+                // Already up to date: the copy is still worth recording
+                $this->logEnrichment($newJatsFile, 'version');
             }
-
-            foreach ($dependentFiles as $dependentFile) {
-                $this->copyDependentFile($dependentFile, $newJatsFile);
-            }
-
-            $this->enrichJatsFile($newJatsFile, 'version', $newPublication);
         } catch (Throwable $e) {
-            error_log(self::LOG . 'No se pudieron copiar los archivos dependientes a la publicación ' . $newPublication->getId() . ': ' . $e->getMessage());
+            error_log(self::LOG . 'No se pudo completar la copia del JATS a la publicación ' . $newPublication->getId() . ': ' . $e->getMessage());
         }
     }
 

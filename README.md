@@ -18,7 +18,7 @@ Ese archivo es la única fuente del XML: docxConverter guarda ahí el resultado 
 | Se reemplaza el contenido del JATS (docxConverter, Texture) | `SubmissionFile::edit` | Vuelve a enriquecer al final de la petición |
 | Se editan metadatos o autores (antes de publicar) | `Publication::edit`, `Author::add/edit/delete` | Vuelve a enriquecer al final de la petición, cuando los cambios ya están guardados |
 | Se programa o publica | `Publication::publish` | Vuelve a enriquecer con los metadatos definitivos y genera o actualiza la galerada XML |
-| Se crea una versión nueva | `SubmissionFile::add` + `Publication::version` | Core copia el XML (se enriquece por el primer hook); el plugin copia las imágenes, que core no copia, y enriquece de nuevo |
+| Se crea una versión nueva | `Publication::add` + `Publication::version` | Core copia el XML a la versión nueva; esa copia no se toma como una subida. Cuando la versión ya está armada, el plugin copia las imágenes (core no las copia), enriquece la copia y lo registra como copia a la versión nueva |
 
 Los hooks de edición (también `SubmissionFile::edit`) corren antes de que OJS guarde los cambios (y las afiliaciones se guardan dentro del update del autor), por eso el enriquecimiento se hace al final de la petición. Varios cambios en una misma petición producen un solo enriquecimiento. Reordenar autores no dispara ningún hook de OJS: el orden se actualiza en la próxima edición o al publicar.
 
